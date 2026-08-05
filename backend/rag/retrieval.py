@@ -4,7 +4,6 @@ import logging
 from typing import Optional
 from langchain_core.documents import Document
 from langchain_milvus import Milvus
-from pymilvus import Function, FunctionType
 from .cache import RetrievalCache
 from .factory import EmbeddingService, RerankerService, MilvusStoreFactory
 
@@ -19,8 +18,8 @@ class Retriever:
 
     def __init__(
         self,
-        embedding_model: str = "BAAI/bge-small-en-v1.5",
-        reranker_model: str = "BAAI/bge-reranker-v2-m3",
+        embedding_model: str = "text-embedding-v4",
+        reranker_model: str = "gte-rerank",
         milvus_uri: str = "http://localhost:19530",
         collection_name: str = "papers",
         llm: Optional[object] = None,
@@ -106,9 +105,11 @@ class Retriever:
         seen = set()
         deduped = []
         for doc in results:
-            cid = doc.metadata.get("chunk_id", id(doc))
-            if cid not in seen:
-                seen.add(cid)
+            # Dedup by actual text content (more reliable than chunk_id/node_id
+            # across restarts or multiple test runs)
+            content_key = doc.page_content[:500]
+            if content_key not in seen:
+                seen.add(content_key)
                 deduped.append(doc)
         
         final = deduped[:k]
@@ -138,13 +139,12 @@ class Retriever:
     def _hybrid_search(
         self, store: Milvus, query: str, k: int, rrf_k: int, expr: Optional[str] = None
     ) -> list[Document]:
-        reranker = Function(
-            name="rrf_reranker",
-            function_type=FunctionType.RERANK,
-            input_field_names=["dense", "sparse"],
-            params={"k": rrf_k},
-        )
-        kwargs = {"k": k, "reranker": reranker, "fetch_k": k}
+        kwargs = {
+            "k": k,
+            "ranker_type": "rrf",
+            "ranker_params": {"k": rrf_k},
+            "fetch_k": k,
+        }
         if expr:
             kwargs["expr"] = expr
         results = store.similarity_search(query, **kwargs)
@@ -156,15 +156,21 @@ class Retriever:
         pairs = [(query, doc.page_content) for doc in docs]
         scores = self.reranker.predict(pairs)
         ranked = sorted(zip(docs, scores), key=lambda x: x[1], reverse=True)
+        for doc, score in ranked:
+            doc.metadata["rerank_score"] = round(score, 4)
         return [doc for doc, _ in ranked[:top_k]]
 
     def _expand_to_parents(self, children: list[Document]) -> list[Document]:
-        parent_ids = list(dict.fromkeys(
-            doc.metadata.get("chunk_parent_id")
-            for doc in children
-            if doc.metadata.get("chunk_parent_id")
-        ))
+        # Track best rerank score per parent (children may share parent_id)
+        parent_scores = {}
+        for doc in children:
+            pid = doc.metadata.get("chunk_parent_id")
+            if pid:
+                score = doc.metadata.get("rerank_score", 0) or 0
+                if pid not in parent_scores or score > parent_scores[pid]:
+                    parent_scores[pid] = score
 
+        parent_ids = list(parent_scores.keys())
         if not parent_ids:
             return children
 
@@ -173,7 +179,9 @@ class Retriever:
             try:
                 expr = f'chunk_id == "{pid}"'
                 hits = self._parent_store.similarity_search("dummy", k=1, expr=expr)
-                parents.extend(hits)
+                if hits:
+                    hits[0].metadata["rerank_score"] = parent_scores[pid]
+                    parents.append(hits[0])
             except Exception as e:
                 logger.error(f"Failed to fetch parent {pid}: {e}")
 

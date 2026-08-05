@@ -8,6 +8,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 def create_memory_checkpointer() -> BaseCheckpointSaver:
     from langgraph.checkpoint.memory import MemorySaver
     return MemorySaver()
+    
 
 
 @asynccontextmanager

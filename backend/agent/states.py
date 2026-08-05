@@ -35,6 +35,7 @@ def merge_citations(left: list[dict], right: list[dict]) -> list[dict]:
 
 
 class AgentState(TypedDict):
+    # add_messages 是 LangGraph 中一个 Reducer（归约器），它决定了当多个节点向同一个状态字段写入数据时，是覆盖还是合并。
     messages: Annotated[list[AnyMessage], add_messages]
     query: str
     query_type: str

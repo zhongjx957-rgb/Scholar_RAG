@@ -7,6 +7,7 @@ from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from config import Config
 from rag.integration import PDFParser, RAGIntegration
 from rag.retrieval import Retriever
 
@@ -14,17 +15,16 @@ LOG_DIR = Path(__file__).parent.parent / "log"
 LOG_DIR.mkdir(exist_ok=True)
 
 TEST_QUERIES = [
-    "What is DualPath and how does it improve LLM inference throughput?",
-    "How does the dual-path KV-Cache loading work?",
-    "What is the storage bandwidth bottleneck in agentic inference?",
-    "How does the scheduler balance load across prefill and decode engines?",
-    "What are the experimental results of DualPath on DS 660B?",
+    "当代青年奥德赛时期的主要特征是什么",
+    "奥德赛时期青年的自我认同呈现什么特点",
+    "青年职业选择面临什么困境",
+    "如何引导青年度过奥德赛时期",
 ]
 
-MILVUS_URI = "http://localhost:19530"
+MILVUS_URI = Config.MILVUS_URI
 COLLECTION = "test_papers"
-EMBEDDING_MODEL = "/mnt/zh/project/Qwen3-Embedding-0.6B"
-RERANKER_MODEL = "/mnt/zh/project/bge-reranker-v2-m3"
+EMBEDDING_MODEL = Config.EMBEDDING_MODEL
+RERANKER_MODEL = Config.RERANKER_MODEL
 
 
 def fmt_meta(meta: dict) -> str:
@@ -100,27 +100,24 @@ def run_test(pdf_path: str):
         log(f"{'='*90}")
 
         for mode_name, kwargs in [
-            ("hybrid+rerank+parent", dict(rerank=True, expand_parent=True)),
-            ("hybrid only (no rerank, no parent)", dict(rerank=False, expand_parent=False)),
-            ("hybrid+rerank (no parent)", dict(rerank=True, expand_parent=False)),
+            ("hybrid+rerank+parent", dict(rerank=True, expand_parent=True))
         ]:
             log(f"\n  --- Mode: {mode_name} ---")
             t0 = time.time()
-            results = retriever.retrieve(query, k=5, fetch_k=20, **kwargs)
+            results = retriever.retrieve(query, k=5, fetch_k=50, **kwargs)
             elapsed = time.time() - t0
             log(f"  Results: {len(results)} docs ({elapsed:.2f}s)")
 
             for ri, doc in enumerate(results, 1):
-                log(f"\n  [{ri}] chunk_id: {doc.metadata.get('chunk_id', 'N/A')}")
-                log(f"      node_type: {doc.metadata.get('node_type', 'N/A')}")
-                log(f"      page_num:  {doc.metadata.get('page_num', 'N/A')}")
-                log(f"      section:   {doc.metadata.get('section_path', 'N/A')}")
-                if doc.metadata.get("chunk_parent_id"):
-                    log(f"      parent_id: {doc.metadata['chunk_parent_id']}")
-                text_preview = doc.page_content[:200].replace("\n", " ")
+                m = doc.metadata
+                score = m.get("rerank_score")
+                score_str = f"score={score}" if score is not None else "no rerank"
+                log(f"\n  [{ri}] {score_str}")
+                log(f"      node_type: {m.get('node_type', 'N/A')}")
+                log(f"      page_num:  {m.get('page_num', 'N/A')}")
+                log(f"      section:   {m.get('section_path', 'N/A')}")
+                text_preview = doc.page_content[:250].replace("\n", " ")
                 log(f"      text:      {text_preview}...")
-                log(f"      metadata:")
-                log(fmt_meta(doc.metadata))
 
     # ---- Save ----
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -132,6 +129,7 @@ def run_test(pdf_path: str):
 
 
 if __name__ == "__main__":
-    default_pdf = str(Path(__file__).parent.parent.parent / "pdf" / "DualPath.pdf")
+    default_pdf = str(Path(__file__).parent.parent.parent / "pdf" / "GS_paper.pdf")
     pdf = sys.argv[1] if len(sys.argv) > 1 else default_pdf
     run_test(pdf)
+

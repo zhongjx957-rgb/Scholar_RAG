@@ -12,8 +12,8 @@ class Config:
     MILVUS_URI = os.getenv("MILVUS_URI", "./data/milvus.db")
     COLLECTION_NAME = os.getenv("COLLECTION_NAME", "papers")
     
-    EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
-    RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
+    EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-v3")
+    RERANKER_MODEL = os.getenv("RERANKER_MODEL", "")
     
     FETCH_K = int(os.getenv("FETCH_K", "20"))
     TOP_K = int(os.getenv("TOP_K", "5"))
@@ -40,4 +40,4 @@ class Config:
     MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50"))
 
     HOST = os.getenv("HOST", "0.0.0.0")
-    PORT = int(os.getenv("PORT", "8000"))
+    PORT = int(os.getenv("PORT", "8002"))

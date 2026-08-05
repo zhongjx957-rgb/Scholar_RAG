@@ -62,6 +62,12 @@ async def _stream_response(graph, query: str, session_id: str) -> AsyncGenerator
                         final_citations = node_output.get("citations", [])
                         logger.info(f"prepare_synthesis: {len(final_citations)} citations")
 
+                    if node_name == "synthesize":
+                        synth_citations = node_output.get("citations")
+                        if synth_citations is not None:
+                            final_citations = synth_citations
+                            logger.info(f"synthesize: {len(final_citations)} citations (filtered)")
+
             elif stream_type == "messages":
                 msg, metadata = data
                 if metadata.get("langgraph_node") == "synthesize" and hasattr(msg, "content") and msg.content:

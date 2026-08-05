@@ -169,9 +169,11 @@ class PDFParser:
             
             if self.cleaner.is_page_number(text):
                 continue
-            
-            if bbox and self.cleaner.is_header_footer(text, page_height, bbox):
-                continue
+
+            # Don't filter heading patterns even if at page top/bottom
+            if not self._is_heading_pattern(text):
+                if bbox and self.cleaner.is_header_footer(text, page_height, bbox):
+                    continue
             
             filtered.append(item)
         
@@ -211,7 +213,8 @@ class PDFParser:
             rows = self._group_into_rows(valid, row_tolerance)
             
             for row in rows:
-                row.sort(key=lambda x: x[1][0])
+                # Section headers first within row, then sort by left-to-right
+                row.sort(key=lambda x: (0 if type(x[0]).__name__ == 'SectionHeaderItem' else 1, x[1][0]))
             
             for row in rows:
                 sorted_items.extend([item for item, _ in row])
@@ -276,7 +279,15 @@ class PDFParser:
         if node_type == "section_header":
             item_bbox = self._extract_bbox(item)
             self._update_section_stack(section_stack, raw_text, item_bbox, top_level_x)
-        
+        elif node_type == "paragraph":
+            # Fallback: Docling may miss Chinese numbered headings; still update section stack
+            if self._is_heading_pattern(raw_text):
+                item_bbox = self._extract_bbox(item)
+                self._update_section_stack(section_stack, raw_text, item_bbox, top_level_x)
+            elif len(raw_text) < 10:
+                # Skip meaningless page-break fragments
+                return None
+
         generator = NodeContentGeneratorFactory.get_generator(node_type)
         
         node = PaperNode(
@@ -347,6 +358,24 @@ class PDFParser:
                     xs.append(bbox[0])
         return min(xs) if xs else 0.0
 
+    @staticmethod
+    def _is_heading_pattern(text: str) -> bool:
+        """Check if text matches any heading pattern (Western or Chinese numbering)."""
+        if not text:
+            return False
+        text = text.strip()
+        patterns = [
+            r'^\d+(?:\.\d+)*\s+',             # 1.  / 2.1
+            r'^[一二三四五六七八九十]+[、．]',    # 一、 / 二、
+            r'^（[一二三四五六七八九十]+）',      # （一）（二）
+            r'^\([一二三四五六七八九十]+\)',     # (一) (二)
+            r'^（\d+）',                        # （1）（2）
+            r'^\(\d+\)',                       # (1) (2)
+            r'^第[一二三四五六七八九十]+章\s*',   # 第一章
+            r'^第\d+章\s*',                    # 第1章
+        ]
+        return any(re.match(p, text) for p in patterns)
+
     def _is_top_level_section(self, header_text: str, bbox, top_level_x: float) -> bool:
         """Determine if a section header is top-level via numeric prefix or x position."""
         num_match = re.match(r'^(\d+(?:\.\d+)*)\s+', header_text)
@@ -356,7 +385,14 @@ class PDFParser:
                 return False
             if bbox:
                 return bbox[0] <= top_level_x + 10
+            return False
+
+        # Chinese numbering: 一、 and （一） are top-level; （一）、（二） under same top-level
+        cn_match = re.match(r'^（?([一二三四五六七八九十]+)）?', header_text)
+        if cn_match:
+            # 一、二、三 are treated as top-level
             return True
+
         return True
 
     def _update_section_stack(self, section_stack: list[str], header_text: str, bbox, top_level_x: float):
@@ -559,7 +595,7 @@ class RAGIntegration:
     
     def __init__(
         self,
-        embedding_model: str = "BAAI/bge-small-en-v1.5",
+        embedding_model: str = "text-embedding-v4",
         milvus_uri: str = "http://localhost:19530",
         collection_name: str = "papers"
     ):
@@ -567,25 +603,54 @@ class RAGIntegration:
         self.milvus_uri = milvus_uri
         self.collection_name = collection_name
         self.splitter = RecursiveCharacterTextSplitter(
-            chunk_size=500,
-            chunk_overlap=50,
-            separators=["\n\n", "\n", ".","?", "!", ";", " "]
+            chunk_size=1024,
+            chunk_overlap=100,
+            separators=["\n\n", "\n", ".", "?", "!", ";", " "]
         )
     
     def nodes_to_documents(self, nodes: list[PaperNode], content_hash: str = "") -> list[Document]:
         """Convert PaperNodes to LangChain Documents."""
         docs = []
-        for node in nodes:
+        skip_next = False
+        for i, node in enumerate(nodes):
+            if skip_next:
+                skip_next = False
+                continue
+
             if not node.text.strip():
                 continue
 
+            # Merge section_header with the next paragraph so heading keywords
+            # and content are searchable together, rather than competing separately.
+            doc_text = node.text
+            merged_from_header = False
+            if node.node_type == "section_header":
+                # Merge with the next paragraph node if it exists
+                if i + 1 < len(nodes) and nodes[i + 1].node_type == "paragraph":
+                    para = nodes[i + 1]
+                    # Extract pure paragraph content (strip the "Section: ... Paragraph:" prefix)
+                    para_text = para.text
+                    if "\n\nParagraph:\n" in para_text:
+                        para_text = para_text.split("\n\nParagraph:\n", 1)[1]
+                    doc_text += "\n" + para_text
+                    skip_next = True
+                    merged_from_header = True
+
             metadata = {k: v for k, v in node.metadata.items() if k != "item"}
+            if merged_from_header and i + 1 < len(nodes):
+                # Use the paragraph's type and position so the merged doc
+                # appears as "paragraph" in search results.
+                para = nodes[i + 1]
+                metadata.update({k: v for k, v in para.metadata.items() if k != "item"})
+                metadata["node_type"] = "paragraph"
+                metadata["page_num"] = para.page_num
+                metadata["order"] = para.order
             metadata.update({
                 "node_id": node.node_id,
                 "paper_id": node.paper_id,
-                "node_type": node.node_type,
-                "page_num": node.page_num,
-                "order": node.order,
+                "node_type": metadata.get("node_type", node.node_type),
+                "page_num": metadata.get("page_num", node.page_num),
+                "order": metadata.get("order", node.order),
                 "section_path": " > ".join(node.section_path) if node.section_path else "",
                 "section_type": node.metadata.get("section_type", "other"),
                 "content_hash": content_hash,
@@ -595,7 +660,7 @@ class RAGIntegration:
                 "vlm_description": node.metadata.get("vlm_description", ""),
             })
             
-            docs.append(Document(page_content=node.text, metadata=metadata))
+            docs.append(Document(page_content=doc_text, metadata=metadata))
         return docs
     
     def create_chunks(self, docs: list[Document]) -> tuple[list[Document], list[Document]]:

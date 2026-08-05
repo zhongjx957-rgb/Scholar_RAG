@@ -16,7 +16,7 @@ from agent.checkpointer import create_memory_checkpointer
 
 def create_retriever_tool(retriever: Retriever):
     class RetrieverTool:
-        def invoke(self, query: str):
+        def invoke(self, query: str, section_type_filter=None):
             return retriever.retrieve(
                 query=query,
                 k=Config.TOP_K,
@@ -25,11 +25,12 @@ def create_retriever_tool(retriever: Retriever):
                 expand_parent=True,
                 rrf_k=Config.RRF_K,
                 fetch_k=Config.FETCH_K,
+                section_type_filter=section_type_filter,
             )
     return RetrieverTool()
 
 
-def main():
+async def main():
     print("=" * 70)
     print("  Agent End-to-End Test")
     print("=" * 70)
@@ -43,7 +44,7 @@ def main():
         temperature=Config.LLM_TEMPERATURE,
         max_tokens=Config.LLM_MAX_TOKENS,
     )
-    resp = llm.invoke("Hi")
+    resp = await llm.ainvoke("Hi")
     print(f"  LLM ready ({time.time() - t0:.1f}s): {resp.content[:50]}")
 
     print("\n[2] Initializing Retriever...")
@@ -52,7 +53,7 @@ def main():
         embedding_model=Config.EMBEDDING_MODEL,
         reranker_model=Config.RERANKER_MODEL,
         milvus_uri=Config.MILVUS_URI,
-        collection_name=Config.COLLECTION_NAME,
+        collection_name="test_papers",
         enable_cache=Config.ENABLE_CACHE,
     )
     retriever_tool = create_retriever_tool(retriever)
@@ -72,8 +73,8 @@ def main():
     config = {"configurable": {"thread_id": "test-session-1"}}
 
     queries = [
-        "What is DualPath and how does it improve LLM inference?",
-        "What are the experimental results on DeepSeek 660B?",
+        "当代青年奥德赛时期在职业选择上面临什么困境",
+        "如何引导青年度过奥德赛时期",
     ]
 
     for i, query in enumerate(queries, 1):
@@ -82,7 +83,7 @@ def main():
         print("=" * 70)
 
         t0 = time.time()
-        result = graph.invoke({"query": query}, config=config)
+        result = await graph.ainvoke({"query": query}, config=config)
         elapsed = time.time() - t0
 
         print(f"\n  [Answer] ({elapsed:.1f}s)")
@@ -113,4 +114,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import asyncio
+    asyncio.run(main())

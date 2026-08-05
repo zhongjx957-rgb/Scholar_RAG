@@ -28,7 +28,7 @@ class ReflectionResult(BaseModel):
     is_sufficient: bool = Field(description="Whether the answer is sufficient")
     retry_queries: list[str] = Field(default_factory=list, description="Queries for missing info")
 
-
+# 返回摘要（conversation_summary）和历史记录（recent_conversation）
 def _build_context_header(state: AgentState) -> str:
     parts = []
     summary = state.get("summary", "")
@@ -69,7 +69,7 @@ async def analyze_query(state: AgentState, llm: BaseChatModel) -> dict:
         system_content += f"\n\n# Conversation Context\n{context_header}"
     msgs = [SystemMessage(content=system_content), HumanMessage(content=query)]
 
-    structured_llm = llm.with_structured_output(QueryAnalysis)
+    structured_llm = llm.with_structured_output(QueryAnalysis, method="json_mode")
     try:
         result: QueryAnalysis = await structured_llm.ainvoke(msgs)
         sub_queries = result.sub_queries
@@ -87,11 +87,11 @@ async def classify_query(state: AgentState, llm: BaseChatModel) -> dict:
     from .tools import set_query_type
     query = state["query"]
 
-    structured_llm = llm.with_structured_output(QueryClassification)
+    structured_llm = llm.with_structured_output(QueryClassification, method="json_mode")
     try:
         result: QueryClassification = await structured_llm.ainvoke([
             SystemMessage(content=QUERY_CLASSIFIER),
-            HumanMessage(content=query),
+            HumanMessage(content=query)
         ])
         query_type = result.query_type
         if query_type not in ("experimental_result", "method", "background", "general"):
@@ -141,7 +141,18 @@ async def synthesize(state: AgentState, llm: BaseChatModel) -> dict:
     async for chunk in llm.astream(synth_messages):
         if chunk.content:
             chunks.append(chunk.content)
-    return {"answer": "".join(chunks)}
+    answer = "".join(chunks)
+
+    # 解析最终回答中的 [N] 标记，只保留被引用的 citation
+    all_citations = state.get("citations", [])
+    cited_indices: set[int] = set()
+    for m in re.finditer(r"\[(\d+)\]", answer):
+        idx = int(m.group(1))
+        if 1 <= idx <= len(all_citations):
+            cited_indices.add(idx - 1)
+    filtered = [all_citations[i] for i in sorted(cited_indices)]
+
+    return {"answer": answer, "citations": filtered}
 
 
 async def summarize_conversation(state: AgentState, llm: BaseChatModel) -> dict:

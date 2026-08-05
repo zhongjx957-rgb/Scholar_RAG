@@ -46,7 +46,7 @@ class RetrieverTool:
             query=query,
             k=Config.TOP_K,
             use_hyde=False,
-            rerank=True,
+            rerank=bool(Config.RERANKER_MODEL),
             expand_parent=True,
             rrf_k=Config.RRF_K,
             fetch_k=Config.FETCH_K,

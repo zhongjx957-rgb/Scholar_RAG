@@ -21,7 +21,7 @@ from .nodes import (
     prepare_retry,
 )
 
-
+# 将拆分的多个子问题的答案汇总成一个结构化记录
 def _collect_sub_answer(state: SubAgentState) -> dict:
     return {
         "sub_answers": [SubAnswer(
@@ -81,6 +81,7 @@ def build_graph(
     def dispatch(state: AgentState):
         return [Send("sub_agent", {"query": q, "query_type": state.get("query_type", "general")}) for q in state["sub_queries"]]
 
+    # 子图
     async def sub_agent_node(state: dict) -> dict:
         sub_graph = _build_sub_agent_graph(llm, retriever, citation_extractor, max_retries, vision_service).compile()
         sub_input = {
@@ -106,6 +107,7 @@ def build_graph(
     async def analyze_node(state: AgentState) -> dict:
         return await analyze_query(state, llm=llm)
 
+    # 主图
     graph = StateGraph(AgentState)
 
     async def synthesize_node(state: AgentState) -> dict:
@@ -121,9 +123,9 @@ def build_graph(
     graph.add_edge(START, "summarize")
     graph.add_edge("summarize", "classify")
     graph.add_edge("classify", "analyze")
-    graph.add_conditional_edges("analyze", dispatch, ["sub_agent"])
+    graph.add_conditional_edges("analyze", dispatch, ["sub_agent"]) # 关注dispatch()函数，它是用send实现并行的关键
     graph.add_edge("sub_agent", "prepare_synthesis")
     graph.add_edge("prepare_synthesis", "synthesize")
     graph.add_edge("synthesize", END)
 
-    return graph.compile(checkpointer=checkpointer)
+    return graph.compile(checkpointer=checkpointer) # 编译成可执行的graph

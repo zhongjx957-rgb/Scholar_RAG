@@ -13,6 +13,8 @@ Examples:
 "How does the attention mechanism work?" -> method
 "What is the motivation for this work?" -> background
 "What papers are cited?" -> general
+
+Output as JSON with field "query_type". Example: {"query_type": "experimental_result"}
 """
 
 QUERY_ANALYZER = """\
